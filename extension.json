@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "name": "qwen3_reranker_q8",
+  "version": "0.1.0",
+  "api_version": ">= 0.3.0",
+  "entry": "qwen3_reranker_q8_register",
+  "registration_target": "gufo_qwen3_reranker_q8",
+  "depends": [],
+  "platforms": [
+    "linux"
+  ],
+  "providers": [
+    {
+      "id": "qwen3-reranker-q8",
+      "capability": "rerank",
+      "keys": [
+        "gguf:qwen3_reranker_q8"
+      ],
+      "model_ids": [
+        "qwen3-reranker-0.6b-q8_0"
+      ],
+      "target": "gufo_qwen3_reranker_q8_hip",
+      "entry": "qwen3_reranker_q8_provider_register"
+    }
+  ],
+  "options": [],
+  "targets": {
+    "gufo_qwen3_reranker_q8": {
+      "requires": []
+    },
+    "gufo_qwen3_reranker_q8_hip": {
+      "requires": [
+        "hip"
+      ]
+    },
+    "qwen3_reranker_q8_probe_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "qwen3_reranker_q8_q8_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "qwen3_reranker_q8_weights_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    },
+    "qwen3_reranker_q8_install_set_test": {
+      "requires": [
+        "testing"
+      ],
+      "role": "test"
+    }
+  },
+  "models": [
+    {
+      "id": "qwen3-reranker-0.6b-q8_0",
+      "provider": "qwen3-reranker-q8",
+      "license": "apache-2.0",
+      "description": "Qwen3-Reranker-0.6B, ggml-org Q8_0 GGUF (tokenizer from GGUF metadata)",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+            "revision": "a02f48bb4f057028298c21fa033da2b30d7742d5"
+          },
+          "include": [
+            "qwen3-reranker-0.6b-q8_0.gguf"
+          ]
+        }
+      ]
+    }
+  ],
+  "licenses": [
+    "LICENSE"
+  ],
+  "license": "MIT AND Apache-2.0"
+}
