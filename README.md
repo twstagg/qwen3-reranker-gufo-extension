@@ -1,4 +1,4 @@
-# Qwen3-Reranker Q8 Gufo extension
+# Qwen3-Reranker 0.6B Q8, gufo extension
 
 A Gufo source extension serving `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`
 through `gufo serve rerank`: probe, config, prompt template, packed Q8_0

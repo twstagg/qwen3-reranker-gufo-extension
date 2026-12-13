@@ -1,4 +1,4 @@
-# Qwen3-Reranker Q8 implementation notes
+# Qwen3-Reranker 0.6B Q8 implementation notes
 
 Developer detail behind the [usage guide](qwen3-reranker-0.6b-q8_0.md).
 
