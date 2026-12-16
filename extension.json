@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "qwen3_reranker_q8",
   "version": "0.1.0",
-  "api_version": ">= 0.3.93",
+  "api_version": ">= 0.3.94",
   "entry": "qwen3_reranker_q8_register",
   "registration_target": "gufo_qwen3_reranker_q8",
   "depends": [],

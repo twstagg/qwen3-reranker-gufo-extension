@@ -24,7 +24,7 @@ it in the release history below when publishing.
 
 This tree pins `720002c86f3f0f0cc9cb66a4ec14517ded5b30b1`, which carries both.
 
-API floor: `>= 0.3.93` (uses the `gufo_ext_runtime`/`gufo_ext_hip` contracts
+API floor: `>= 0.3.94` (uses the `gufo_ext_runtime`/`gufo_ext_hip` contracts
 and the public `gufo::qwen_family` tokenizer library).
 
 ## Platforms
@@ -98,7 +98,7 @@ See [docs/QUALITY.md](docs/QUALITY.md).
 
 - `0.1.0`: initial revision, updated in place before publication. Built against
   `720002c8`, which carries the rerank capability and gufo-org/gufo#1970. The
-  manifest and the docs declare API floor `>= 0.3.93` to match the registry entry.
+  manifest and the docs declare API floor `>= 0.3.94` to match the registry entry.
   The probe and engine refuse BF16 (`model.safetensors`)
   directories, which core's `qwen3_reranker` serves, and the safetensors weight
   loader is gone. Q8-only install set, one GGUF file, tokenizer read from GGUF
