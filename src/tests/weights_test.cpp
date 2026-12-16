@@ -3,8 +3,9 @@
 // Exercises MixedWeights and DescribeWeights in src/config.cpp: a directory
 // holding both `model.safetensors` and a `.gguf` file must fail with an error
 // naming both files and stating which to remove, and a BF16-only directory
-// must report the bf16 format. The Q8_0 label comes from the file's own GGML
-// type, never a constant. A placeholder GGUF without real metadata cannot
+// must be refused (core's reranker serves it). The Q8_0 label comes from
+// the file's own GGML type, never a constant. A placeholder GGUF without
+// real metadata cannot
 // report q8_0 here; the quantized path is exercised on hardware with the
 // installed artifact.
 #include "src/config.hpp"
@@ -72,18 +73,18 @@ int main() {
     }
   }
 
-  // BF16-only directory: must succeed and report bf16.
+  // BF16-only directory: refused, naming model.safetensors. This
+  // extension serves only the Q8_0 GGUF; core serves the BF16 checkpoint.
   {
     const fs::path d = base / "bf16-only";
     fs::create_directories(d);
     Write(d / "model.safetensors", "x");
     std::string format, artifact, err;
     const bool ok = DescribeWeights(d.string(), &format, &artifact, &err);
-    Expect(ok, "bf16-only directory describes weights");
-    if (ok) {
-      Expect(format == "bf16", "bf16-only directory reports bf16");
-      Expect(Contains(artifact, "model.safetensors"),
-             "bf16 selection points at model.safetensors");
+    Expect(!ok, "bf16-only directory does not describe weights here");
+    if (!err.empty()) {
+      Expect(Contains(err, "model.safetensors"),
+             "bf16 refusal names model.safetensors");
     }
   }
 

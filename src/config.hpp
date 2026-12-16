@@ -25,10 +25,10 @@ struct ModelConfig {
 };
 
 // File name of the served Q8_0 artifact inside a model directory: the pinned
-// ggml-org GGUF (see extension.json and models.lock.json). A directory holds
-// either this (quantized install set, tokenizer from the same GGUF) or the
-// official BF16 model.safetensors plus the tokenizer files; holding both is
-// an ambiguous-weights error (remove one side to serve the other).
+// ggml-org GGUF (see extension.json and models.lock.json). This extension
+// serves only that quantized install set (tokenizer from the same GGUF).
+// BF16 model.safetensors directories are core's and are refused here;
+// holding both formats is also an ambiguous-weights error.
 inline constexpr char kQ8GgufFile[] = "qwen3-reranker-0.6b-q8_0.gguf";
 
 // True when <dir> holds both model.safetensors and at least one .gguf file.
@@ -43,11 +43,11 @@ std::string GgmlTypeLabel(gufo::core::GgmlType type);
 bool CheckGgufQ8Linear(const gufo::core::GgufReader& reader,
                        const std::string& name, std::uint64_t rows,
                        std::uint64_t cols, std::string* err);
-// Serving format for <dir>: "bf16" (model.safetensors) or the lowercase
-// GGML type of the GGUF linears (today "q8_0", read from the file, not a
-// constant). Mixed, missing and multi-gguf directories are errors
-// with the loader texts. Shared with the probe and the engine so core and
-// the extension agree.
+// Serving format for <dir>: the lowercase GGML type of the GGUF linears
+// (today "q8_0", read from the file, not a constant). Mixed, BF16
+// (model.safetensors), missing and multi-gguf directories are errors with
+// the loader texts. Shared with the probe and the engine so core and
+// the extension agree on what this extension serves.
 bool DescribeWeights(const std::string& dir, std::string* format,
                      std::string* artifact, std::string* err);
 

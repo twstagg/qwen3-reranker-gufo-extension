@@ -1,9 +1,24 @@
 # Quality
 
-No GPU measurements were made on this machine. There is no accelerator here,
-so no served scores, no throughput numbers, and no BF16-parity gate are
-claimed. The host gates below are structural and numerical on the CPU only;
-a green host run is not a serving pass.
+Two machines are involved, and the claims below keep them separate.
+
+On the development machine no GPU run was performed. There is no
+accelerator there, so no served scores, no throughput numbers, and no
+BF16-parity gate were measured there. The host gates below are structural
+and numerical on the CPU only; a green host run is not a serving pass.
+
+On a separate production host (128 GB AMD Strix Halo, runtime
+`gufo-runtime:0.42.0`, this extension at version 0.1.0 from commit
+`e4953fa`), the install was observed running. The model load logged
+639 MB of weights and, verbatim,
+`qwen3-reranker-0.6b weights=q8_0 path=/models/qwen3-reranker-0.6b-q8_0/qwen3-reranker-0.6b-q8_0.gguf device_bytes=633073984`.
+A live rerank request returned three documents scored 0.4048238,
+0.013343215 and 0.000117279335. That observation shows the Q8 weights
+occupy 633073984 device bytes on that host and that the cross-encoder runs
+and ranks. It is a single live request, not a quality benchmark. Ranking
+quality against the BF16 checkpoint has not been measured on either
+machine, and no BF16-parity, throughput, or retrieval benchmark is claimed
+here.
 
 ## What the host tests prove
 
@@ -13,13 +28,15 @@ a green host run is not a serving pass.
   and two clearly different input pairs score differently through the shared
   fp16-scale decode and track the BF16 reference order within 0.05. A bf16
   scale misread zeroes every weight and fails this guard.
-- `qwen3_reranker_q8.probe`: the probe claims the reranker checkpoint shape
-  and refuses plain Qwen3, wrong architectures, missing weights, missing
-  tokenizer, unsupported shapes, and placeholder GGUFs without metadata.
+- `qwen3_reranker_q8.probe`: the probe claims the reranker GGUF shape and
+  refuses BF16 safetensors directories (core serves those), plain Qwen3,
+  wrong architectures, missing weights, missing tokenizer, unsupported
+  shapes, and placeholder GGUFs without metadata.
 - `qwen3_reranker_q8.weights`: a mixed directory fails naming both
   `model.safetensors` and the GGUF file with the ambiguous-weights wording;
-  BF16-only reports `bf16`; multi-GGUF and empty directories fail with the
-  loader texts; the `q8_0`/`f32` labels come from the file's own type.
+  a BF16-only directory is refused naming `model.safetensors`; multi-GGUF
+  and empty directories fail with the loader texts; the `q8_0`/`f32` labels
+  come from the file's own type.
 - `qwen3_reranker_q8.install_set`: the single Q8 id resolves to exactly one
   required `--model` component installing only the pinned GGUF, no tokenizer
   component and no `--tokenizer-model` option exist, the lock pins that file
@@ -27,9 +44,12 @@ a green host run is not a serving pass.
 
 ## Not covered
 
-No served rerank scores, no FP32 reference comparison on real weights, no
-MTEB or retrieval benchmark, no 4B/8B checkpoints, no device besides the
-intended Strix Halo target (untested here), no long-context set, no
+No ranking-quality measurement against the BF16 checkpoint (or any FP32
+reference) on real weights, no MTEB or retrieval benchmark, no throughput
+measurement, no 4B/8B checkpoints, no long-context set, no
 batching-versus-alone or order-independence check, and no Windows run. The
-HIP forward (packed resident Q8_0, in-kernel decode) is carried in `src/`
-for hardware runs but was not built or run here.
+production Strix Halo observation above is one live request and a load log,
+not a substitute for any of those. The HIP forward (packed resident Q8_0,
+in-kernel decode) was not run on the development machine; it ran on the
+production host in the observation above, but no timing or quality gate
+was recorded there.

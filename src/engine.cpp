@@ -12,7 +12,6 @@
 #include <fstream>
 #include <gufo/ext/experimental/device_error.hpp>
 #include <gufo/ext/gguf_reader.hpp>
-#include <gufo/ext/safetensors.hpp>
 #include <stdexcept>
 
 #include "src/hip/kernels.hpp"
@@ -108,17 +107,18 @@ struct Engine::Impl {
   std::vector<LayerW> layers;
   DevBuf<std::uint16_t> embed, final_norm;
   DevBuf<std::uint8_t> q_embed;
-  // Weight residency format. kBf16 is the official checkpoint (the legacy
-  // path, unchanged). kQ8 keeps the seven linears per layer plus the token
-  // embedding packed and decodes them in-kernel. The bf16 buffers above
-  // stay empty in that mode; nothing is ever expanded to bf16.
+  // Weight residency format. This extension loads only Q8 GGUF weights
+  // (LoadGguf sets kQ8): the seven linears per layer plus the token
+  // embedding stay packed and are decoded in-kernel. The bf16 buffers
+  // above stay empty; nothing is ever expanded to bf16. BF16 safetensors
+  // directories are refused in LoadWeights (core serves them).
   enum class WeightFormat { kBf16, kQ8 };
   WeightFormat wfmt_{WeightFormat::kBf16};
   // Startup log label, derived from the validated file types rather than a
   // literal: the GGUF load records the lowercase GGML type it actually
   // checked, so widening the accepted set cannot leave the line claiming
   // q8_0.
-  std::string loaded_format_{"bf16"};
+  std::string loaded_format_;  // set from the GGUF tensors LoadGguf checks
   bool embed_q8_{false};
   // Packed row widths in bytes for K = hidden / QWidth / intermediate.
   std::size_t rb_h_{0}, rb_qw_{0}, rb_i_{0};
@@ -191,16 +191,9 @@ struct Engine::Impl {
     return 0;
   }
   void LoadWeights(const std::string& dir);
-  void LoadSafetensors(const std::string& path);
   void LoadGguf(const std::string& path);
-  void Upload(DevBuf<std::uint16_t>& dst, std::size_t offset_elems,
-              const char* src, std::size_t elems);
-  // rows x cols matrix into dst at row `row0`, row pitch ld (elements).
-  void UploadRows(DevBuf<std::uint16_t>& dst, std::size_t row0, std::size_t ld,
-                  const char* src, std::size_t rows, std::size_t cols);
   // Packed Q8 rows into dst at row `row0`: `packed_width` bytes per source
-  // row, `row_bytes` bytes per device row (equal here; kept separate so the
-  // call mirrors UploadRows).
+  // row, `row_bytes` bytes per device row (equal here).
   void UploadRowsQ8(DevBuf<std::uint8_t>& dst, std::size_t row0,
                     std::size_t row_bytes, const char* src, std::size_t rows,
                     std::size_t packed_width);
@@ -210,21 +203,6 @@ struct Engine::Impl {
                  const std::function<bool()>& cancelled, PairScore* out,
                  float* hidden, std::string* err, int shared);
 };
-
-void Engine::Impl::Upload(DevBuf<std::uint16_t>& dst, std::size_t offset_elems,
-                          const char* src, std::size_t elems) {
-  QRR_HIP(
-      hipMemcpy(dst.p + offset_elems, src, elems * 2, hipMemcpyHostToDevice));
-}
-
-void Engine::Impl::UploadRows(DevBuf<std::uint16_t>& dst, std::size_t row0,
-                              std::size_t ld, const char* src, std::size_t rows,
-                              std::size_t cols) {
-  QRR_HIP(hipMemcpy2D(dst.p + row0 * ld, ld * 2, src, cols * 2, cols * 2, rows,
-                      hipMemcpyHostToDevice));
-  QRR_HIP(hipDeviceSynchronize());  // the 2-D copy of pageable memory may
-                                    // return before the host buffer is consumed
-}
 
 void Engine::Impl::UploadRowsQ8(DevBuf<std::uint8_t>& dst, std::size_t row0,
                                 std::size_t row_bytes, const char* src,
@@ -238,31 +216,26 @@ void Engine::Impl::UploadRowsQ8(DevBuf<std::uint8_t>& dst, std::size_t row0,
 void Engine::Impl::LoadWeights(const std::string& dir) {
   // A directory holding both formats is a hard error: a stale repin or a
   // copied GGUF next to the checkpoint must not silently serve one side.
-  // Name both files and state which to remove for each format, matching the
-  // multiple-gguf ambiguity style.
+  // Name both files and state which to remove, matching the multiple-gguf
+  // ambiguity style.
   std::string mixed;
   if (MixedWeights(dir, &mixed)) {
     throw std::runtime_error(mixed);
   }
-  const std::string st_path = dir + "/model.safetensors";
-  if (std::filesystem::exists(st_path)) {
-    LoadSafetensors(st_path);
-    std::fprintf(stderr,
-                 "qwen3-reranker-0.6b weights=%s path=%s device_bytes=%zu\n",
-                 loaded_format_.c_str(), st_path.c_str(), device_bytes);
-    return;
+  // BF16 directories are not served here: core's reranker probes and serves
+  // the official config.json plus model.safetensors checkpoint. The probe
+  // refuses them, and the engine refuses them too rather than serving a
+  // format this extension does not claim.
+  if (std::filesystem::exists(dir + "/model.safetensors")) {
+    throw std::runtime_error(
+        "model.safetensors (BF16) is not served by this extension, "
+        "which serves only the Q8_0 GGUF");
   }
-  // No safetensors: the single .gguf file serves (any name, as the probe
-  // accepts). Missing and multi-gguf cases keep the FindSingleGguf texts;
-  // the missing case keeps the loader's historical wording naming both
-  // expected files.
+  // The single .gguf file serves (any name, as the probe accepts). Missing
+  // and multi-gguf cases keep the FindSingleGguf texts.
   std::string gguf_path;
   std::string gguf_err;
   if (!FindSingleGguf(dir, &gguf_path, &gguf_err)) {
-    if (gguf_err.rfind("missing config.json", 0) == 0) {
-      throw std::runtime_error("cannot open " + st_path + " (need " +
-                               "model.safetensors or " + kQ8GgufFile + ")");
-    }
     throw std::runtime_error(gguf_err);
   }
   LoadGguf(gguf_path);
@@ -271,128 +244,8 @@ void Engine::Impl::LoadWeights(const std::string& dir) {
                loaded_format_.c_str(), gguf_path.c_str(), device_bytes);
 }
 
-void Engine::Impl::LoadSafetensors(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
-  if (!f)
-    throw std::runtime_error("cannot open " + path);
-  // The core reader checks the header (types, shapes, extents, tiling); the
-  // tensor bytes are read from the file below.
-  const std::uint64_t file_size = std::filesystem::file_size(path);
-  std::array<std::byte, safetensors::kLengthBytes> prefix{};
-  f.read(reinterpret_cast<char*>(prefix.data()),
-         static_cast<std::streamsize>(prefix.size()));
-  if (!f)
-    throw std::runtime_error("cannot read " + path);
-  const std::uint64_t hlen = safetensors::HeaderLength(prefix, file_size);
-  std::vector<std::byte> header_bytes(static_cast<std::size_t>(hlen));
-  f.read(reinterpret_cast<char*>(header_bytes.data()),
-         static_cast<std::streamsize>(hlen));
-  if (!f)
-    throw std::runtime_error("cannot read the header of " + path);
-  const safetensors::Header header =
-      safetensors::ParseHeader(header_bytes, file_size);
-  const std::uint64_t base = header.payload_offset;
-
-  struct Info {
-    std::uint64_t b{0}, e{0};
-    std::vector<std::uint64_t> shape;
-  };
-  std::map<std::string, Info> tensors;
-  for (const safetensors::Tensor& t : header.tensors) {
-    if (t.dtype != safetensors::Dtype::kBF16)
-      throw std::runtime_error("tensor " + t.name + " is not BF16");
-    tensors[t.name] = Info{t.begin, t.end, t.shape};
-  }
-  // Every tensor above checked BF16, so the log label is the validated
-  // format, not a literal that could drift from the check.
-  loaded_format_ = "bf16";
-  std::vector<char> staging;
-  auto read = [&](const std::string& name,
-                  const std::vector<std::uint64_t>& shape,
-                  std::size_t* elems) -> const char* {
-    auto it = tensors.find(name);
-    if (it == tensors.end())
-      throw std::runtime_error("missing tensor " + name);
-    if (it->second.shape != shape)
-      throw std::runtime_error("unexpected shape for " + name);
-    const std::uint64_t n = it->second.e - it->second.b;
-    staging.resize(n);
-    f.seekg(static_cast<std::streamoff>(base + it->second.b));
-    f.read(staging.data(), static_cast<std::streamsize>(n));
-    if (!f)
-      throw std::runtime_error("short read for " + name);
-    *elems = n / 2;
-    return staging.data();
-  };
-  auto put = [&](DevBuf<std::uint16_t>& dst, const std::string& name,
-                 const std::vector<std::uint64_t>& shape) {
-    std::size_t e = 0;
-    const char* p = read(name, shape, &e);
-    dst.Alloc(e);
-    device_bytes += e * 2;
-    Upload(dst, 0, p, e);
-  };
-  const std::uint64_t H = cfg.hidden, I = cfg.inter,
-                      QW = static_cast<std::uint64_t>(cfg.heads) * cfg.head_dim,
-                      KW = static_cast<std::uint64_t>(cfg.kv_heads) *
-                           cfg.head_dim;
-  put(embed, "model.embed_tokens.weight",
-      {static_cast<std::uint64_t>(cfg.vocab), H});
-  put(final_norm, "model.norm.weight", {H});
-  layers.resize(static_cast<std::size_t>(cfg.layers));
-  for (int l = 0; l < cfg.layers; ++l) {
-    const std::string p = "model.layers." + std::to_string(l) + ".";
-    LayerW& w = layers[static_cast<std::size_t>(l)];
-    put(w.in_norm, p + "input_layernorm.weight", {H});
-    put(w.post_norm, p + "post_attention_layernorm.weight", {H});
-    put(w.q_norm, p + "self_attn.q_norm.weight",
-        {static_cast<std::uint64_t>(cfg.head_dim)});
-    put(w.k_norm, p + "self_attn.k_norm.weight",
-        {static_cast<std::uint64_t>(cfg.head_dim)});
-    std::size_t e = 0;
-    // Linear weights are repacked with row pitch k + 64 (same bytes per row,
-    // padding never read).
-    auto put_pitched = [&](DevBuf<std::uint16_t>& dst, const std::string& name,
-                           std::uint64_t rows, std::uint64_t cols,
-                           std::size_t ld) {
-      const char* src = read(name, {rows, cols}, &e);
-      dst.Alloc(rows * ld);
-      QRR_HIP(hipMemset(dst.p, 0, rows * ld * 2));
-      device_bytes += rows * ld * 2;
-      UploadRows(dst, 0, ld, src, rows, cols);
-    };
-    put_pitched(w.wo, p + "self_attn.o_proj.weight", H, QW, kLdQ);
-    put_pitched(w.wdown, p + "mlp.down_proj.weight", H, I, kLdI);
-    // Fused projections: exact byte copies of the three (two) matrices,
-    // stacked row-wise (row pitch k + 64).
-    w.wqkv.Alloc((QW + 2 * KW) * kLdH);
-    w.wgu.Alloc(2 * I * kLdH);
-    QRR_HIP(hipMemset(w.wqkv.p, 0, (QW + 2 * KW) * kLdH * 2));
-    QRR_HIP(hipMemset(w.wgu.p, 0, 2 * I * kLdH * 2));
-    device_bytes += (QW + 2 * KW) * kLdH * 2 + 2 * I * kLdH * 2;
-    const char* q = read(p + "self_attn.q_proj.weight", {QW, H}, &e);
-    UploadRows(w.wqkv, 0, kLdH, q, QW, H);
-    const char* kk = read(p + "self_attn.k_proj.weight", {KW, H}, &e);
-    UploadRows(w.wqkv, QW, kLdH, kk, KW, H);
-    const char* vv = read(p + "self_attn.v_proj.weight", {KW, H}, &e);
-    UploadRows(w.wqkv, QW + KW, kLdH, vv, KW, H);
-    const char* g = read(p + "mlp.gate_proj.weight", {I, H}, &e);
-    UploadRows(w.wgu, 0, kLdH, g, I, H);
-    const char* u = read(p + "mlp.up_proj.weight", {I, H}, &e);
-    UploadRows(w.wgu, I, kLdH, u, I, H);
-  }
-  std::vector<float> inv(static_cast<std::size_t>(cfg.head_dim / 2));
-  for (int i = 0; i < cfg.head_dim / 2; ++i) {
-    inv[static_cast<std::size_t>(i)] = static_cast<float>(std::pow(
-        cfg.rope_theta, -(2.0 * i) / static_cast<double>(cfg.head_dim)));
-  }
-  inv_freq.Alloc(inv.size());
-  QRR_HIP(
-      hipMemcpy(inv_freq.p, inv.data(), inv.size() * 4, hipMemcpyHostToDevice));
-}
-
 // Q8_0 GGUF weights (the pinned ggml-org artifact, see kQ8GgufFile): the
-// same packed resident format as Q8 safetensors, read from the GGUF tensor
+// packed resident Q8_0 format, read from the GGUF tensor
 // index instead. GGUF names 2-D tensors [cols, rows] around row-major
 // block_q8_0 rows, so the device bytes are the file bytes; the F32 norms
 // are converted to BF16 at load (a load-time format step, not a weight

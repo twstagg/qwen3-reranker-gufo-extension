@@ -222,6 +222,11 @@ public:
     return RerankStatus::kOk;
   }
 
+  // The served model id deliberately stays core's qwen3-reranker-0.6b even
+  // though this extension backs it with the Q8_0 GGUF. Consumers keep the
+  // same configuration when the backing quantization changes, and
+  // precision is not part of the serving contract. This does not claim
+  // core's BF16 checkpoint: the probe refuses BF16 directories.
   std::string ModelId() const override { return "qwen3-reranker-0.6b"; }
 
   bool device_lost() const noexcept override { return lost_.load(); }

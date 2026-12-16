@@ -1,4 +1,5 @@
-// CPU test: the probe claims the reranker checkpoint and nothing else.
+// CPU test: the probe claims the reranker GGUF directory and nothing else.
+// BF16 safetensors directories are refused: core's reranker serves them.
 #include "src/probe.hpp"
 
 #include <cstdio>
@@ -55,17 +56,19 @@ int main() {
       "<|im_start|>system\nJudge whether the Document meets the requirements "
       "...";
   const auto good = Make(base, "model-a", kConfig, true, tmpl);
-  Expect(ProbeQwen3Reranker(good.string()), "reranker checkpoint is claimed");
+  Expect(!ProbeQwen3Reranker(good.string()),
+         "a BF16 safetensors directory is not claimed (core serves it)");
   std::string err;
-  Expect(ResolveQwen3Reranker(good.string(), &err),
-         "reranker artifacts resolve");
+  Expect(!ResolveQwen3Reranker(good.string(), &err) && !err.empty() &&
+             err.find("model.safetensors") != std::string::npos,
+         "a BF16 directory does not resolve in this extension");
 
   Expect(!ProbeQwen3Reranker(
              Make(base, "plain-qwen3", kConfig, true, "").string()),
          "a plain Qwen3 language model (no reranker template) is not claimed");
   Expect(!ProbeQwen3Reranker(
              Make(base, "no-weights", kConfig, false, tmpl).string()),
-         "missing model.safetensors is not claimed");
+         "a directory with neither safetensors nor a gguf is not claimed");
   std::string other = kConfig;
   other.replace(other.find("Qwen3ForCausalLM"), 16, "LlamaForCausalLM");
   Expect(!ProbeQwen3Reranker(Make(base, "llama", other, true, tmpl).string()),
@@ -75,13 +78,16 @@ int main() {
 
   std::string big = kConfig;
   big.replace(big.find("1024"), 4, "2560");
-  const auto b4 = Make(base, "qwen3-reranker-4b", big, true, tmpl);
+  const auto b4 = Make(base, "qwen3-reranker-4b", big, false, tmpl);
+  Write(b4 / kQ8GgufFile, "x");
   Expect(ProbeQwen3Reranker(b4.string()),
-         "a larger Qwen3 reranker is probed as a reranker");
+         "a larger Qwen3 reranker GGUF directory is probed as a reranker");
   Expect(!ResolveQwen3Reranker(b4.string(), &err) && !err.empty(),
          "but resolve reports the unsupported shape");
-  const auto nt = Make(base, "no-tokenizer", kConfig, true, tmpl, false);
-  Expect(!ResolveQwen3Reranker(nt.string(), &err),
+  const auto nt = Make(base, "no-tokenizer", kConfig, false, tmpl, false);
+  Write(nt / kQ8GgufFile, "x");
+  Expect(!ResolveQwen3Reranker(nt.string(), &err) &&
+             err.find("tokenizer.json") != std::string::npos,
          "resolve reports a missing tokenizer.json");
 
   // A GGUF-only directory without real GGUF metadata is not claimed: the
@@ -112,13 +118,14 @@ int main() {
            "a mixed directory reports both files in the weight error");
   }
 
-  // Weight-format log: safetensors reports bf16, GGUF placeholder fails
-  // without crashing (needs real metadata for the q8_0 label).
+  // Weight-format log: a BF16 safetensors directory is refused by this
+  // extension, and a GGUF placeholder fails without crashing (needs real
+  // metadata for the q8_0 label).
   {
     std::string format, artifact, derr;
-    Expect(DescribeWeights(good.string(), &format, &artifact, &derr) &&
-               format == "bf16",
-           "a safetensors directory reports the bf16 default");
+    Expect(!DescribeWeights(good.string(), &format, &artifact, &derr) &&
+               derr.find("model.safetensors") != std::string::npos,
+           "a safetensors directory does not describe weights here");
   }
   {
     std::string format, artifact, derr;

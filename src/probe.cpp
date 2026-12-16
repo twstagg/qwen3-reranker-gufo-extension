@@ -108,6 +108,12 @@ bool ProbeGgufOnly(const fs::path& root) {
 bool ProbeQwen3Reranker(std::string_view model_root) {
   try {
     const fs::path root{std::string(model_root)};
+    // BF16 directories are not claimed: core's reranker probes the official
+    // config.json plus model.safetensors checkpoint, and two claimants for
+    // one directory would leave the host serving a model from an extension
+    // the operator did not choose. This extension serves only the GGUF.
+    if (fs::exists(root / "model.safetensors"))
+      return false;
     if (!fs::exists(root / "config.json"))
       return ProbeGgufOnly(root);
     std::string cfg;
@@ -122,12 +128,9 @@ bool ProbeQwen3Reranker(std::string_view model_root) {
     }
     if (!is_qwen3)
       return false;
-    // Either the official BF16 weights or a single GGUF serves; holding both
-    // is an ambiguous-weights error in Resolve and the engine. The engine
-    // enumerates any .gguf file, so the probe accepts any, not just the
-    // pinned name.
-    if (fs::exists(root / "model.safetensors"))
-      return LooksLikeReranker(root);
+    // A config-carrying directory claims only when it holds a single GGUF
+    // (BF16 model.safetensors was refused above). The engine enumerates
+    // any .gguf file, so the probe accepts any, not just the pinned name.
     std::string gguf_path;
     std::string err;
     if (!FindSingleGguf(root.string(), &gguf_path, &err))
@@ -151,6 +154,13 @@ bool ResolveQwen3Reranker(std::string_view model_root, std::string* error) {
   std::string mixed;
   if (MixedWeights(root.string(), &mixed))
     return fail(mixed);
+  // BF16-only directories are refused here too (the mixed case above names
+  // both files). Core's reranker serves the BF16 checkpoint; this extension
+  // serves only the Q8_0 GGUF.
+  if (fs::exists(root / "model.safetensors"))
+    return fail("model.safetensors (BF16) is not served by this extension, "
+                "which serves only the Q8_0 GGUF, in " +
+                std::string(model_root));
   // Quantized install set: the GGUF carries weights, tokenizer and shape.
   if (!fs::exists(root / "config.json")) {
     if (!ProbeGgufOnly(root))
@@ -169,13 +179,10 @@ bool ResolveQwen3Reranker(std::string_view model_root, std::string* error) {
       return fail(std::string("missing ") + f + " in " +
                   std::string(model_root));
   }
-  if (!fs::exists(root / "model.safetensors")) {
-    std::string gguf_path;
-    std::string gguf_err;
-    if (!FindSingleGguf(root.string(), &gguf_path, &gguf_err))
-      return fail("missing model.safetensors (or one .gguf file) in " +
-                  std::string(model_root));
-  }
+  std::string gguf_path;
+  std::string gguf_err;
+  if (!FindSingleGguf(root.string(), &gguf_path, &gguf_err))
+    return fail("missing one .gguf file in " + std::string(model_root));
   ModelConfig cfg;
   std::string err;
   if (!ReadModelConfig(std::string(model_root), &cfg, &err))

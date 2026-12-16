@@ -24,13 +24,14 @@ it in the release history below when publishing.
 
 This tree pins `720002c86f3f0f0cc9cb66a4ec14517ded5b30b1`, which carries both.
 
-API floor: `>= 0.3.0` (uses the `gufo_ext_runtime`/`gufo_ext_hip` contracts
+API floor: `>= 0.3.93` (uses the `gufo_ext_runtime`/`gufo_ext_hip` contracts
 and the public `gufo::qwen_family` tokenizer library).
 
 ## Platforms
 
-- Linux x86-64: full inference, untested on this machine (no accelerator
-  here, see Quality gaps).
+- Linux x86-64: full inference, untested on the development machine (no
+  accelerator there, see Quality gaps; a production Strix Halo host is
+  recorded there).
 - Anywhere Gufo builds CPU-only: probes, `gufo diagnose` and the host tests;
   the GPU provider reports itself unavailable with a reason.
 
@@ -52,8 +53,9 @@ gufo serve rerank --model qwen3-reranker-0.6b-q8_0 \
   --served-model-name qwen3-reranker-0.6b
 ```
 
-The BF16 safetensors path is intentionally absent: it would duplicate core
-for no benefit. This extension carries only the quantized id.
+The BF16 safetensors path is intentionally absent, and the probe refuses
+BF16 (`model.safetensors`) directories: it would duplicate core for no
+benefit. This extension carries only the quantized id.
 
 ## Build
 
@@ -71,17 +73,36 @@ unavailable, with a reason.
 
 ## Quality gaps
 
-No GPU run on this machine: no served scores, no throughput, no
-BF16-parity gate measured here. The host tests cover the packed Q8_0
-helpers against the CPU oracle (including the fp16-scale guard), the
-mixed-directory refusal, the weight-format log, and the single-file
-install set. The HIP engine (packed resident Q8_0, in-kernel decode) is
-carried in-tree for hardware runs but was not exercised here. See
-[docs/QUALITY.md](docs/QUALITY.md).
+What was run where, because two machines are involved:
+
+- Development machine (this machine): no GPU run was performed here. There
+  is no accelerator here, so no served scores, no throughput, and no
+  BF16-parity gate were measured on this machine. The host tests cover the
+  packed Q8_0 helpers against the CPU oracle (including the fp16-scale
+  guard), the mixed-directory refusal, the BF16 weight-format refusal, and
+  the single-file install set. The HIP engine (packed resident Q8_0,
+  in-kernel decode) was not exercised on this machine.
+- Production host (a separate 128 GB AMD Strix Halo host, runtime
+  `gufo-runtime:0.42.0`, this extension at version 0.1.0 from commit
+  `e4953fa`): the model load logged 639 MB of weights and, verbatim,
+  `qwen3-reranker-0.6b weights=q8_0 path=/models/qwen3-reranker-0.6b-q8_0/qwen3-reranker-0.6b-q8_0.gguf device_bytes=633073984`.
+  A live rerank request returned three documents scored 0.4048238,
+  0.013343215 and 0.000117279335. That is one live request showing the
+  cross-encoder running and ranking, not a quality benchmark. Nobody has
+  measured ranking quality against the BF16 checkpoint on either machine,
+  and no BF16-parity, throughput, or retrieval benchmark is claimed.
+
+See [docs/QUALITY.md](docs/QUALITY.md).
 
 ## Release history
 
-- `0.1.0`: initial revision. Built against `720002c8`, which carries the
-  rerank capability and gufo-org/gufo#1970. Q8-only install set: one GGUF
-  file, tokenizer from GGUF metadata. Host tests pass on CPU; GPU serving
-  untested here.
+- `0.1.0`: initial revision, updated in place before publication. Built against
+  `720002c8`, which carries the rerank capability and gufo-org/gufo#1970. The
+  manifest and the docs declare API floor `>= 0.3.93` to match the registry entry.
+  The probe and engine refuse BF16 (`model.safetensors`)
+  directories, which core's `qwen3_reranker` serves, and the safetensors weight
+  loader is gone. Q8-only install set, one GGUF file, tokenizer read from GGUF
+  metadata. Host tests pass on CPU on the development machine, where GPU serving
+  was not exercised. The production Strix Halo observation above was taken at an
+  earlier revision of this same release, and no ranking quality comparison
+  against BF16 has been made on either machine.

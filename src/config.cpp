@@ -79,7 +79,7 @@ bool FindSingleGguf(const std::string& dir, std::string* path,
   }
   if (ggufs.empty()) {
     if (err)
-      *err = "missing config.json (or one .gguf file) in " + dir;
+      *err = "missing one .gguf file in " + dir;
     return false;
   }
   if (ggufs.size() > 1) {
@@ -109,12 +109,12 @@ bool MixedWeights(const std::string& dir, std::string* err) {
     if (ggufs.size() == 1) {
       const std::string& gguf = ggufs[0];
       *err = "ambiguous weights in " + dir +
-             " (remove model.safetensors to serve " + gguf + " or remove " +
-             gguf + " to serve model.safetensors)";
+             " (remove model.safetensors to serve " + gguf +
+             "; this extension serves only the Q8_0 GGUF)";
     } else {
       *err = "ambiguous weights in " + dir +
-             " (remove model.safetensors to serve one .gguf file or remove "
-             "*.gguf to serve model.safetensors)";
+             " (remove model.safetensors to serve one .gguf file; "
+             "this extension serves only the Q8_0 GGUF)";
     }
   }
   return true;
@@ -130,11 +130,13 @@ bool DescribeWeights(const std::string& dir, std::string* format,
   }
   const std::string st_path = dir + "/model.safetensors";
   if (std::filesystem::exists(st_path)) {
-    if (format)
-      *format = "bf16";
-    if (artifact)
-      *artifact = st_path;
-    return true;
+    // BF16 is core's format, not this extension's: describing it here would
+    // imply this extension serves it. Refuse, naming the file.
+    if (err)
+      *err = "model.safetensors (BF16) is not served by this extension, "
+             "which serves only the Q8_0 GGUF, in " +
+             dir;
+    return false;
   }
   std::string gguf;
   if (!FindSingleGguf(dir, &gguf, err))

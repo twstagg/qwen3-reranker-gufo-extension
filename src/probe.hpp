@@ -6,11 +6,13 @@
 
 namespace gufo::models::qwen3_reranker_q8 {
 
-// True when `model_root` is an official Qwen3-Reranker checkpoint this model
-// runs: config.json names Qwen3ForCausalLM, the reranker chat template
-// (chat_template.jinja) or README is present, model.safetensors and
-// tokenizer.json exist, and the shape is supported. A plain Qwen3 language
-// model is not claimed.
+// True when `model_root` is a Qwen3-Reranker GGUF directory this model
+// runs: either a GGUF-only directory whose metadata carries the shape and
+// rerank identity, or a config-carrying directory whose config.json names
+// Qwen3ForCausalLM with 0.6B shape, whose reranker chat template
+// (chat_template.jinja) or README is present, and which holds a single
+// .gguf file. BF16 directories (model.safetensors) are refused: core's
+// reranker serves those. A plain Qwen3 language model is not claimed.
 bool ProbeQwen3Reranker(std::string_view model_root);
 
 // Checks the artifacts the runner needs; fills *error with the first missing or

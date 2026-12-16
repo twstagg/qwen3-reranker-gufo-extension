@@ -6,8 +6,8 @@
 // tokenizer comes from the GGUF metadata, so no second component and no
 // --tokenizer-model option exist. The BF16 id is intentionally absent: this
 // extension carries only the quantized path, and the BF16 checkpoint would
-// duplicate core. A BF16 directory on disk is still probed to prove the
-// mixed-directory guard names both files.
+// duplicate core. A BF16 directory on disk is refused by the probe and by
+// resolve (core serves it), and the mixed-directory guard names both files.
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -226,9 +226,9 @@ int main() {
   Expect(!core_provider, "the manifest does not claim core's provider id");
   Expect(q8_key, "the provider claims the distinct q8 artifact key");
 
-  // A BF16 directory holding the checkpoint shape is still probed, so the
-  // mixed-directory guard can name both files. A placeholder GGUF without
-  // GGUF metadata is not claimed as Q8.
+  // A BF16 directory holding the checkpoint shape is refused by this
+  // extension (core serves it). A placeholder GGUF without GGUF metadata
+  // is not claimed as Q8.
   const fs::path base =
       fs::temp_directory_path() /
       ("qwen3_reranker_q8_install_set_test_" + std::to_string(std::rand()));
@@ -243,10 +243,12 @@ int main() {
         "<|im_start|>system\nJudge whether the Document meets the "
         "requirements ...");
   Write(base / "model.safetensors", "x");
-  Expect(ProbeQwen3Reranker(base.string()), "the BF16 layout is probed");
+  Expect(!ProbeQwen3Reranker(base.string()),
+         "the BF16 layout is not probed by this extension");
   std::string err;
-  Expect(ResolveQwen3Reranker(base.string(), &err),
-         "the BF16 layout resolves");
+  Expect(!ResolveQwen3Reranker(base.string(), &err) &&
+             err.find("model.safetensors") != std::string::npos,
+         "the BF16 layout does not resolve in this extension");
   const fs::path q8base = base.string() + "_q8";
   fs::create_directories(q8base);
   Write(q8base / kGgufFile, "x");
